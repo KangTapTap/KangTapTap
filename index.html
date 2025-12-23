@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Christmas Particle Universe</title>
+    <link href="https://gs.jurieo.com/gemini/fonts-googleapis/css2?family=Cinzel:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --gold: #d4af37;
+            --cream: #fceea7;
+            --bg: #000000;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--bg);
+            font-family: 'Times New Roman', serif;
+        }
+
+        /* UI - Loader */
+        #loader {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: #000;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            transition: opacity 1s ease-out;
+        }
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 2px solid rgba(212, 175, 55, 0.1);
+            border-top: 1px solid var(--gold);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        #loader p {
+            color: var(--gold);
+            letter-spacing: 4px;
+            font-size: 12px;
+            font-family: 'Cinzel', serif;
+        }
+
+        /* Mode 2 Text Overlay */
+        #focus-text {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            color: var(--cream);
+            font-family: 'Cinzel', serif;
+            font-size: 32px;
+            line-height: 1.6;
+            opacity: 0;
+            transition: opacity 2s ease-in-out;
+            pointer-events: none;
+            white-space: pre-line;
+            text-shadow: 0 0 15px rgba(252, 238, 167, 0.8);
+            z-index: 5;
+        }
+
+        canvas { display: block; }
+    </style>
+</head>
+<body>
+
+    <div id="loader">
+        <div class="spinner"></div>
+        <p>LOADING HOLIDAY MAGIC</p>
+    </div>
+
+    <div id="focus-text">The best is yet to come.
+        Merry Christmas.</div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+                "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/+esm"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+        import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+        const STATE = {
+            mode: 'TREE',
+            mouse: new THREE.Vector2(),
+            targetRotation: new THREE.Vector2(),
+            zoom: 50,
+            targetZoom: 50
+        };
+
+        function createCandyCaneTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256; canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, 256, 256);
+            ctx.strokeStyle = '#d32f2f';
+            ctx.lineWidth = 40;
+            ctx.beginPath();
+            for(let i = -256; i < 512; i += 80) {
+                ctx.moveTo(i, 0);
+                ctx.lineTo(i + 256, 256);
+            }
+            ctx.stroke();
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(2, 1);
+            return tex;
+        }
+
+        class Particle {
+            constructor(geometry, material, isDust = false) {
+                this.mesh = new THREE.Mesh(geometry, material);
+                this.isDust = isDust;
+                
+                // 随机旋转速度 (主体和尘埃均有)
+                this.rotVel = new THREE.Vector3(
+                    (Math.random() - 0.5) * 0.015,
+                    (Math.random() - 0.5) * 0.015,
+                    (Math.random() - 0.5) * 0.015
+                );
+                
+                this.targetPos = new THREE.Vector3();
+                this.initTreePos();
+                this.mesh.position.set(
+                    (Math.random() - 0.5) * 200,
+                    (Math.random() - 0.5) * 200,
+                    (Math.random() - 0.5) * 200
+                );
+            }
+
+            initTreePos() {
+                if (this.isDust) {
+                    // 尘埃分布半径变为 2 倍 (范围从 70 扩大到 140)
+                    this.targetPos.set(
+                        (Math.random() - 0.5) * 140,
+                        (Math.random() - 0.5) * 140,
+                        (Math.random() - 0.5) * 140
+                    );
+                } else {
+                    const t = Math.random();
+                    const radius = 18 * (1 - t) + (Math.random() - 0.5) * 2.5;
+                    const angle = t * Math.PI * 36 + (Math.random() * 2);
+                    this.targetPos.set(
+                        Math.cos(angle) * radius,
+                        t * 45 - 22,
+                        Math.sin(angle) * radius
+                    );
+                }
+            }
+
+            initFocusPos() {
+                const radius = 16 + Math.random() * 30;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                this.targetPos.set(
+                    radius * Math.sin(phi) * Math.cos(theta),
+                    radius * Math.sin(phi) * Math.sin(theta),
+                    radius * Math.cos(phi)
+                );
+            }
+
+            update() {
+                // 平滑位置过渡
+                this.mesh.position.lerp(this.targetPos, 0.04);
+                
+                // 持续自转
+                this.mesh.rotation.x += this.rotVel.x;
+                this.mesh.rotation.y += this.rotVel.y;
+                this.mesh.rotation.z += this.rotVel.z;
+                
+                // 尘埃纵向移动速度提高 1.5 倍 (0.015 -> 0.0225)
+                if (this.isDust) {
+                    this.mesh.position.y += Math.sin(Date.now() * 0.0008 + this.mesh.id) * 0.0225;
+                }
+            }
+        }
+
+        class ChristmasScene {
+            constructor() {
+                this.container = document.body;
+                this.particles = [];
+                this.initEngine();
+                this.initLights();
+                this.initGeometry();
+                this.initPostFX();
+                this.bindEvents();
+                this.render();
+                
+                setTimeout(() => {
+                    const loader = document.getElementById('loader');
+                    loader.style.opacity = '0';
+                    setTimeout(() => loader.remove(), 1000);
+                }, 1500);
+            }
+
+            initEngine() {
+                this.scene = new THREE.Scene();
+                this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 1000);
+                this.camera.position.set(0, 2, 60);
+
+                this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+                this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.toneMapping = THREE.ReinhardToneMapping;
+                this.renderer.toneMappingExposure = 2.2;
+                this.container.appendChild(this.renderer.domElement);
+
+                const pmrem = new THREE.PMREMGenerator(this.renderer);
+                this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+            }
+
+            initLights() {
+                this.scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+                const coreLight = new THREE.PointLight(0xff9900, 3);
+                coreLight.position.set(0, 0, 0);
+                this.scene.add(coreLight);
+
+                const goldSpot = new THREE.SpotLight(0xd4af37, 1800);
+                goldSpot.position.set(40, 50, 40);
+                this.scene.add(goldSpot);
+
+                const coolSpot = new THREE.SpotLight(0x4488ff, 1000);
+                coolSpot.position.set(-40, 20, -40);
+                this.scene.add(coolSpot);
+            }
+
+            initGeometry() {
+                const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.9, roughness: 0.15 });
+                const greenMat = new THREE.MeshStandardMaterial({ color: 0x064e3b, metalness: 0.6, roughness: 0.4 });
+                const redMat = new THREE.MeshPhysicalMaterial({ color: 0xcc0000, clearcoat: 1.0, clearcoatRoughness: 0.1 });
+                const caneTex = createCandyCaneTexture();
+                const caneMat = new THREE.MeshStandardMaterial({ map: caneTex });
+
+                // 主体粒子 (1500)
+                for (let i = 0; i < 1500; i++) {
+                    let geo, mat;
+                    const roll = Math.random();
+                    if (roll < 0.45) {
+                        geo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+                        mat = Math.random() > 0.4 ? goldMat : greenMat;
+                    } else if (roll < 0.85) {
+                        geo = new THREE.SphereGeometry(0.35, 12, 12);
+                        mat = Math.random() > 0.5 ? goldMat : redMat;
+                    } else {
+                        const curve = new THREE.CatmullRomCurve3([
+                            new THREE.Vector3(0, 0, 0),
+                            new THREE.Vector3(0, 1.2, 0),
+                            new THREE.Vector3(0.5, 1.5, 0),
+                            new THREE.Vector3(0.8, 1.2, 0)
+                        ]);
+                        geo = new THREE.TubeGeometry(curve, 10, 0.12, 8, false);
+                        mat = caneMat;
+                    }
+                    const p = new Particle(geo, mat);
+                    this.particles.push(p);
+                    this.scene.add(p.mesh);
+                }
+
+                // 尘埃粒子数量增加 1.5 倍 (5000 * 1.5 = 7500)
+                const dustGeo = new THREE.SphereGeometry(0.06, 6, 6);
+                const dustMat = new THREE.MeshBasicMaterial({ color: 0xfceea7, transparent: true, opacity: 0.7 });
+                for (let i = 0; i < 7500; i++) {
+                    const d = new Particle(dustGeo, dustMat, true);
+                    this.particles.push(d);
+                    this.scene.add(d.mesh);
+                }
+            }
+
+            initPostFX() {
+                this.composer = new EffectComposer(this.renderer);
+                this.composer.addPass(new RenderPass(this.scene, this.camera));
+                
+                const bloom = new UnrealBloomPass(
+                    new THREE.Vector2(window.innerWidth, window.innerHeight),
+                    0.45, 0.4, 0.7
+                );
+                this.composer.addPass(bloom);
+                this.composer.addPass(new OutputPass());
+            }
+
+            bindEvents() {
+                window.addEventListener('resize', () => {
+                    this.camera.aspect = window.innerWidth / window.innerHeight;
+                    this.camera.updateProjectionMatrix();
+                    this.renderer.setSize(window.innerWidth, window.innerHeight);
+                    this.composer.setSize(window.innerWidth, window.innerHeight);
+                });
+
+                window.addEventListener('mousemove', (e) => {
+                    STATE.targetRotation.y = ((e.clientX / window.innerWidth) * 2 - 1) * 0.4;
+                    STATE.targetRotation.x = (-(e.clientY / window.innerHeight) * 2 + 1) * 0.25;
+                });
+
+                window.addEventListener('wheel', (e) => {
+                    STATE.targetZoom = THREE.MathUtils.clamp(STATE.targetZoom + e.deltaY * 0.05, 20, 120);
+                }, { passive: true });
+
+                window.addEventListener('mousedown', () => {
+                    STATE.mode = STATE.mode === 'TREE' ? 'FOCUS' : 'TREE';
+                    const focusEl = document.getElementById('focus-text');
+                    
+                    this.particles.forEach(p => {
+                        if (STATE.mode === 'FOCUS') {
+                            p.initFocusPos();
+                            focusEl.style.opacity = '1';
+                        } else {
+                            p.initTreePos();
+                            focusEl.style.opacity = '0';
+                        }
+                    });
+                });
+            }
+
+            render() {
+                requestAnimationFrame(() => this.render());
+                
+                this.scene.rotation.y += (STATE.targetRotation.y - this.scene.rotation.y) * 0.06;
+                this.scene.rotation.x += (STATE.targetRotation.x - this.scene.rotation.x) * 0.06;
+                
+                STATE.zoom += (STATE.targetZoom - STATE.zoom) * 0.08;
+                this.camera.position.z = STATE.zoom;
+
+                for (let i = 0; i < this.particles.length; i++) {
+                    this.particles[i].update();
+                }
+
+                this.composer.render();
+            }
+        }
+
+        new ChristmasScene();
+
+    </script>
+</body>
+</html>
